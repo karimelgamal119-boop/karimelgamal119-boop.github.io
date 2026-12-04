@@ -118,3 +118,35 @@ def live(user=Depends(account)):
         token=google().auth_tokens.create(config={'uses':1,'expire_time':now+dt.timedelta(minutes=10),'new_session_expire_time':now+dt.timedelta(minutes=1),'live_connect_constraints':{'model':model,'config':{'response_modalities':['AUDIO']}}})
         return JSONResponse({'token':token.name,'model':model,'version':os.getenv('GEMINI_API_VERSION','v1beta')},headers={'Cache-Control':'no-store'})
     except Exception:raise HTTPException(503,'Live provider unavailable. Use turn-based practice or reconnect.')
+
+@app.post('/pronunciation')
+async def pronunciation(request:Request,user=Depends(account)):
+    """Reference-based 16 kHz mono PCM samples only. No audio retention."""
+    import base64, binascii, io, re, wave
+    from starlette.concurrency import run_in_threadpool
+    p=await payload(request,1_310_000)
+    reference=p.get('reference')
+    if p.get('consent') is not True or not isinstance(reference,str) or not 0<len(reference.strip())<=1800:
+        raise HTTPException(400,'A reference sentence and consent are required.')
+    try:
+        raw=base64.b64decode(p['wav'],validate=True)
+        with wave.open(io.BytesIO(raw),'rb') as w:
+            frames=w.getnframes()
+            if not (w.getframerate()==16000 and w.getnchannels()==1 and w.getsampwidth()==2 and 0<frames<=480000 and len(w.readframes(frames))==frames*2):raise ValueError()
+    except (wave.Error,ValueError,KeyError,TypeError,EOFError,binascii.Error):
+        raise HTTPException(400,'Expected up to 30 seconds of mono 16 kHz PCM WAV.')
+    region=os.getenv('AZURE_SPEECH_REGION','')
+    if not (os.getenv('RTS_AZURE_F0')=='1' and os.getenv('AZURE_SPEECH_KEY') and re.fullmatch('[a-z0-9]+',region)):
+        raise HTTPException(503,'An Azure Speech F0 resource is required.')
+    charge(user,'pronunciation')
+    def assess():
+        config={'ReferenceText':reference,'GradingSystem':'HundredMark','Granularity':'Phoneme','Dimension':'Comprehensive','EnableMiscue':True}
+        headers={'Ocp-Apim-Subscription-Key':os.environ['AZURE_SPEECH_KEY'],'Pronunciation-Assessment':base64.b64encode(json.dumps(config).encode()).decode(),'Content-Type':'audio/wav; codecs=audio/pcm; samplerate=16000'}
+        url='https://'+region+'.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=en-US&format=detailed'
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url,headers=headers,data=raw),timeout=45) as res:data=json.load(res)
+            best=data['NBest'][0];score=best.get('PronunciationAssessment',best)
+            if not isinstance(score.get('AccuracyScore'),(float,int)):raise ValueError()
+            return {'accuracy':score['AccuracyScore'],'words':[{'word':w.get('Word',''),'accuracy':w.get('PronunciationAssessment',w).get('AccuracyScore')} for w in best.get('Words',[])]}
+        except (OSError,ValueError,KeyError,IndexError):raise HTTPException(503,'No pronunciation assessment was returned.')
+    return await run_in_threadpool(assess)
