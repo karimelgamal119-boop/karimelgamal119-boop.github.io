@@ -21,7 +21,9 @@ def db():
     path = Path(os.getenv("RTS_DB", str(Path.home()/".read-to-speak"/"studio.sqlite3")))
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     conn = sqlite3.connect(path,timeout=10)
-    conn.executescript("""CREATE TABLE IF NOT EXISTS backup(owner TEXT PRIMARY KEY,data TEXT);
+    conn.executescript("""CREATE TABLE IF NOT EXISTS provider_events(owner TEXT, created REAL, provider TEXT, tokens INTEGER);
+    CREATE INDEX IF NOT EXISTS provider_events_owner ON provider_events(owner,created);
+    CREATE TABLE IF NOT EXISTS backup(owner TEXT PRIMARY KEY,data TEXT);
     CREATE TABLE IF NOT EXISTS usage(owner TEXT,day TEXT,kind TEXT,n INTEGER,PRIMARY KEY(owner,day,kind));
     CREATE TABLE IF NOT EXISTS cache(owner TEXT,key TEXT,created REAL,value TEXT,PRIMARY KEY(owner,key));""")
     return conn
@@ -79,7 +81,7 @@ def complete(messages,router_only):
         try:
             result=google().models.generate_content(model=os.environ['GEMINI_TEXT_MODEL'],contents=messages[-1]['content'],config={'system_instruction':messages[0]['content'],'response_mime_type':'application/json'})
             json.loads(result.text)
-            return {'provider':'Gemini','text':result.text}
+            return {'provider':'Gemini','text':result.text,'tokens':getattr(result.usage_metadata,'total_token_count',None)}
         except Exception: pass
     if router_enabled():
         body={'model':os.getenv('OPENROUTER_MODEL','openrouter/free'),'messages':messages,'max_tokens':1200,'response_format':{'type':'json_object'}}
@@ -88,7 +90,7 @@ def complete(messages,router_only):
             try:
                 with urllib.request.urlopen(req,timeout=45) as response:raw=json.load(response)
                 text=raw['choices'][0]['message']['content'];json.loads(text)
-                return {'provider':'OpenRouter · '+str(raw.get('model','free')),'text':text}
+                return {'provider':'OpenRouter · '+str(raw.get('model','free')),'text':text,'tokens':raw.get('usage',{}).get('total_tokens')}
             except urllib.error.HTTPError as exc:
                 if exc.code in (502,503) and attempt==0:time.sleep(1);continue
                 break
@@ -105,6 +107,7 @@ async def generate(request:Request,user=Depends(account)):
     if row:return json.loads(row[0])
     charge(user,'text');reply=await run_in_threadpool(complete,m,use_router)
     with db() as c:
+        c.execute('INSERT INTO provider_events VALUES(?,?,?,?)',(user,time.time(),reply['provider'],reply.get('tokens')))
         c.execute('DELETE FROM cache WHERE created<?',(time.time()-86400,))
         c.execute('INSERT OR REPLACE INTO cache VALUES(?,?,?,?)',(user,key,time.time(),json.dumps(reply)))
     return reply
@@ -150,3 +153,10 @@ async def pronunciation(request:Request,user=Depends(account)):
             return {'accuracy':score['AccuracyScore'],'words':[{'word':w.get('Word',''),'accuracy':w.get('PronunciationAssessment',w).get('AccuracyScore')} for w in best.get('Words',[])]}
         except (OSError,ValueError,KeyError,IndexError):raise HTTPException(503,'No pronunciation assessment was returned.')
     return await run_in_threadpool(assess)
+
+@app.get('/usage')
+def usage(user=Depends(account)):
+    with db() as c:
+        requests=dict(c.execute('SELECT kind,n FROM usage WHERE owner=? AND day=?',(user,dt.date.today().isoformat())).fetchall())
+        totals=c.execute('SELECT provider,SUM(tokens) FROM provider_events WHERE owner=? AND created>=? GROUP BY provider',(user,time.time()-86400)).fetchall()
+    return {'requests':requests,'tokens':dict(totals)}
