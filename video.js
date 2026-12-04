@@ -1,78 +1,143 @@
 'use strict';
-const starterExpressions=[
- ['cut back on','يقلّل من','I need to cut back on coffee.','We cut back on spending this month.'],
- ['stick with','يكمّل في حاجة حتى لو صعبة','I want to stick with my study plan.','Stick with the recipe the first time.'],
- ['turn out','يطلع في الآخر','The trip might turn out well.','How did your cake turn out?'],
- ['figure out','يفهم أو يلاقي حل','I need to figure out this question.','Can you figure out how the lock works?'],
- ['hang on a second','استنى ثانية','Hang on a second, I forgot my keys.','Can you hang on a second while I check?'],
- ['come across','يصادف حاجة أو يقابلها بالصدفة','I often come across new words in podcasts.','Did you come across my notebook?'],
- ['run out of','يخلّص اللي عنده من حاجة','We might run out of milk.','I always run out of time on Fridays.'],
- ['burnout','إرهاق شديد من ضغط مستمر','She took a break to recover from burnout.','Working late every night can lead to burnout.'],
- ['uncertainty','إحساس إنك مش عارف إيه اللي هيحصل','There is uncertainty about the date.','I find it hard to deal with uncertainty.'],
- ['opportunity','فرصة','This is a good opportunity to practise.','He missed an opportunity to ask a question.'],
- ['get used to','يتعوّد على','I need to get used to the new timetable.','You will get used to speaking English.']
-];
-const videoBands=['B1','B2','C1','C2'];
-const phraseBands={'cut back on':'B2','stick with':'B2','turn out':'B1','figure out':'B1','hang on a second':'B1','come across':'B2','run out of':'B1','burnout':'C1','uncertainty':'B2','opportunity':'B1','get used to':'B1'};
-function knownVideo(){return s.drafts.knownVideoTerms||=[]}
-function unseenVideo(term){const n=normVideo(term);return !knownVideo().includes(n)&&!s.words.some(w=>normVideo(w.word)===n)}
-function eligibleVideo(r){return videoBands.includes(r.level||phraseBands[normVideo(r.term)])&&unseenVideo(r.term)}
 function videoId(input){try{let url=new URL(input.includes('://')?input:'https://'+input);if(!['https:','http:'].includes(url.protocol))return '';let host=url.hostname.toLowerCase().replace(/^www\./,''),p=url.pathname.split('/');let id=host==='youtu.be'?p[1]:['youtube.com','m.youtube.com','music.youtube.com'].includes(host)?(p[1]==='watch'?url.searchParams.get('v'):['shorts','live','embed'].includes(p[1])?p[2]:''):'';return /^[\w-]{11}$/.test(id)?id:''}catch{return ''}}
 function cleanCaptions(raw){return raw.replace(/^\uFEFF/,'').split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!/^(WEBVTT|NOTE(?: |$)|Kind:|Language:|\d+$|\d[\d:.,]*\s*-->)/i.test(l)).map(l=>l.replace(/^(?:\d+:)?\d{1,3}:\d\d(?:[.,]\d+)?(?:\s+|$)/,'').replace(/<[^>]*>/g,'').trim()).filter(Boolean).join('\n')}
 const normVideo=t=>t.toLowerCase().replace(/[’‘]/g,"'").replace(/[^a-z0-9']+/g,' ').trim();
 function inCaptions(term,transcript){return (' '+normVideo(transcript)+' ').includes(' '+normVideo(term)+' ')}
-function readCandidates(rows,transcript){if(!Array.isArray(rows)||!rows.length)throw Error('Expected a list of vocabulary items.');const unique=new Set();let accepted=[];for(const r of rows){if(!r||typeof r.term!=='string'||!r.term.trim()||typeof r.arabic!=='string'||!/[\u0600-\u06ff]/.test(r.arabic)||!Array.isArray(r.examples)||r.examples.filter(x=>typeof x==='string'&&x.trim()).length<2)throw Error('Each item needs a term, an Arabic meaning and two English examples.');const term=r.term.trim(),id=normVideo(term);if(!id||!inCaptions(term,transcript)||unique.has(id))continue;unique.add(id);if(!/^(A1|A2|B1|B2|C1|C2)$/.test(r.level))throw Error('Include a CEFR level for each term. Copy a fresh prompt and try again.');if(!videoBands.includes(r.level)||!unseenVideo(term))continue;accepted.push({term,level:r.level,arabic:r.arabic.trim(),examples:[...new Set(r.examples.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim()))]});if(accepted.at(-1).examples.length<2)throw Error('Use two different example sentences.')}return accepted}
 function vd(){return s.drafts.videoStudy||={id:'',text:'',items:[],title:''}}
 function vmsg(t){const e=$('#video-note');if(e)e.textContent=t}
 function voiceBtn(label,value){return '<button class="v-voice" type="button" aria-label="'+esc(label)+'" title="'+esc(label)+'" data-voice="'+esc(value)+'">▶ Listen</button>'}
-function termCard(r,i,saved){const known=s.words.some(w=>normVideo(w.word)===normVideo(r.term));return '<article class="v-card"><div class="row spread"><h3>'+esc(r.term)+'</h3>'+(r.level?'<small>Estimated '+esc(r.level)+'</small>':'')+voiceBtn('Hear '+r.term,r.term)+'</div><p lang="ar-EG" dir="auto">'+esc(r.arabic)+'</p><ul>'+r.examples.map(x=>'<li>'+esc(x)+' '+voiceBtn('Hear example',x)+'</li>').join('')+'</ul>'+(saved?'':known?'<small>✓ In your word store</small>':'<label class="v-check"><input type="checkbox" data-term="'+esc(r.term)+'" data-pick="'+i+'"> New to me</label><button data-known-index="'+i+'">I know this</button>')+'</article>'}
-function paintVideo(){
- const v=vd(), chosen=new Set([...document.querySelectorAll('[data-pick]:checked')].map(el=>el.getAttribute('data-term')));
- const embed=v.id?'<details class="player"><summary>Watch video</summary><iframe title="YouTube player" loading="lazy" src="https://www.youtube-nocookie.com/embed/'+esc(v.id)+'" allowfullscreen></iframe><a href="https://www.youtube.com/watch?v='+esc(v.id)+'" target="_blank" rel="noopener">Open on YouTube ↗</a></details>':'';
- $('#video-work').innerHTML='<p id="video-note" role="status"></p><section id="transcript" class="paper"><div class="sectionhead"><h2>Transcript</h2><label class="upload">Import captions<input id="v-file" type="file" accept=".vtt,.srt,.txt"></label></div>'+embed+'<label class="sr" for="v-text">English transcript</label><textarea id="v-text" placeholder="Paste the English transcript here…">'+esc(v.text)+'</textarea><div class="tools"><button data-v="analyze" class="primary">Find words &amp; expressions</button>'+(v.id?'<button data-v="auto">Get transcript</button>':'')+'</div><details class="help"><summary>How to get the transcript</summary><p>On YouTube, open the video description and choose Show transcript. Paste the English captions here or import a .txt, .srt or .vtt file.</p><p>For automatic import on desktop Chrome or Edge, unzip the caption helper, open Extensions, enable Developer mode and choose Load unpacked. Select the extracted folder and reload this site.</p><a href="caption-helper.zip" download>Download caption helper</a></details></section><section class="review-panel"><h2>Full transcript review</h2><p>Quick matches use a small offline list. To explore the whole transcript with ChatGPT, copy the prompt and import its reply.</p><div class="tools"><button data-v="prompt">Copy prompt &amp; open ChatGPT</button><button data-v="import">Import analysis</button></div></section>'+ (v.text.trim()?'<details class="help"><summary>Listen to transcript lines</summary>'+cleanCaptions(v.text).split(/\n|(?<=[.!?])\s+/).filter(Boolean).map(line=>'<p>'+esc(line)+' '+voiceBtn('Hear transcript line',line)+'</p>').join('')+'</details>':'')+(v.items.some(eligibleVideo)?'<section><h2>Words &amp; expressions</h2><div class="v-grid">'+v.items.map((r,i)=>eligibleVideo(r)?termCard(r,i,false):'').join('')+'</div><button data-v="save" class="primary v-save">Save selected words</button></section>':'');
- document.querySelectorAll('[data-pick]').forEach(el=>{el.checked=chosen.has(el.getAttribute('data-term'))});
- const mine=s.words.filter(w=>Array.isArray(w.videoExamples));
- $('#saved-video').innerHTML='<div class="sectionhead"><h2>My word store</h2><span>'+mine.length+' saved</span></div>'+(mine.length?'<div class="v-grid">'+mine.map(w=>termCard({term:w.word,arabic:w.arabic,examples:w.videoExamples,level:w.videoLevel},0,true)).join('')+'</div>':'<p class="empty">Choose <b>New to me</b> on an expression and save it here to practise later.</p>')+'<details class="help"><summary>Already known ('+knownVideo().length+')</summary>'+knownVideo().map((t,i)=>'<p>'+esc(t)+' <button data-unhide-index="'+i+'">Suggest again</button></p>').join('')+'</details>';
+
+let player=null,playerReady=false,playerLoad,session=0,activeLine=-1,pendingSeek=null,lastFollow=0;
+function stamp(t){t=Math.max(0,Math.floor(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')}
+function youtubeAPI(){
+ if(window.YT?.Player)return Promise.resolve(window.YT);
+ if(!playerLoad)playerLoad=new Promise((resolve,reject)=>{
+  const tag=document.createElement('script'),timer=setTimeout(()=>fail(),18000);
+  function fail(){clearTimeout(timer);tag.remove();playerLoad=null;reject(Error('The YouTube player could not load. Transcript study is still available.'))}
+  window.onYouTubeIframeAPIReady=()=>{clearTimeout(timer);resolve(window.YT)};
+  tag.onerror=fail;tag.src='https://www.youtube.com/iframe_api';document.head.append(tag)
+ });return playerLoad
 }
-let readingVideo='',captionTimer;
-let lookupRequest=null;
-async function autoVideo(){
- const lesson=vd(), id=lesson.id, original=lesson.text;
+async function mountPlayer(id,epoch){
+ playerReady=false;pendingSeek=null;activeLine=-1;
+ if(player){player.destroy();player=null}
+ const wrap=$('#player-wrap');wrap.innerHTML='';
  if(!id)return;
- lookupRequest?.abort();
- clearTimeout(captionTimer);readingVideo='';
- const request=new AbortController();
- lookupRequest=request;
- const timer=setTimeout(()=>request.abort(),35000);
- const current=()=>lookupRequest===request&&vd()===lesson&&vd().text===original;
- vmsg('Getting English captions…');
- try{
-  const endpoint=new URL('https://api.freetranscriptapi.com/v1/transcript');
-  endpoint.search=new URLSearchParams({video_url:id,lang:'en'}).toString();
-  const response=await fetch(endpoint,{signal:request.signal,credentials:'omit',referrerPolicy:'no-referrer'});
-  if(!response.ok){
-   const reason={404:'No captions found for this video.',429:'The free caption service has reached its request limit.'}[response.status];
-   throw Error(reason||'The caption service could not complete this request.');
-  }
-  const data=await response.json();
-  if(!/^en(?:$|[-_])/i.test(data.language||''))throw Error('English captions are unavailable for this video.');
-  const segments=data.transcript;
-  if(!Array.isArray(segments)||!segments.length||segments.some(line=>typeof line?.text!=='string'))throw Error('No readable captions were returned.');
-  const text=segments.map(line=>line.text.trim()).filter(Boolean).join('\n');
-  if(!text)throw Error('The caption track is empty.');
-  if(!current())return;
-  setVideoText(text);analyzeVideo();
-  vmsg('Transcript ready · '+segments.length+' caption lines. '+($('#video-note')?.textContent||''));
- }catch(error){
-  if(!current())return;
-  if(document.documentElement.dataset.captionHelper==='ready'){askHelper();return}
-  const reason=error.name==='AbortError'?'The caption service timed out.':error instanceof TypeError?'The caption service could not be reached.':error.message;
-  vmsg(reason+' You can retry, use the caption helper, or paste the transcript below.');
- }finally{clearTimeout(timer);if(lookupRequest===request)lookupRequest=null}
+ const image=document.createElement('img');image.src='https://i.ytimg.com/vi/'+id+'/hqdefault.jpg';image.alt='Video thumbnail';wrap.append(image);
+ const mount=document.createElement('div');wrap.append(mount);
+ try{const api=await youtubeAPI();if(epoch!==session)return;
+ player=new api.Player(mount,{videoId:id,host:'https://www.youtube-nocookie.com',playerVars:{playsinline:1,controls:1,origin:location.origin},events:{
+ onReady(ev){if(epoch!==session)return;playerReady=true;image.remove();const title=ev.target.getVideoData()?.title;if(title){vd().title=title;$('#lesson-title').textContent=title;persist()}if(pendingSeek!==null)seekLine(pendingSeek)},
+ onError(ev){if(epoch===session)$('#play-note').textContent=({101:'The owner disabled embedded playback.',150:'The owner disabled embedded playback.',100:'This video is private or unavailable.',153:'YouTube could not verify this embedded player.'}[ev.data]||'YouTube could not play this video here.')+' You can still study its available captions.'}
+ }})}catch(e){if(epoch===session)$('#play-note').textContent=explainError(e)}
 }
-function askHelper(){const v=vd();if(document.documentElement.dataset.captionHelper!=='ready'){vmsg('Paste the transcript from YouTube, import a caption file, or install the desktop helper below.');return}readingVideo=v.id;clearTimeout(captionTimer);captionTimer=setTimeout(()=>{readingVideo='';vmsg('Transcript request timed out. Paste the captions or try again.')},40000);window.postMessage({type:'rts:request',id:v.id},location.origin);vmsg('Reading the transcript in a YouTube tab…')}
-window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==window||e.data?.type!=='rts:result'||!readingVideo||e.data.id!==readingVideo||vd().id!==readingVideo)return;readingVideo='';clearTimeout(captionTimer);if(typeof e.data.text!=='string'||!e.data.text.trim()){vmsg('YouTube did not return captions. Paste the English transcript or upload a caption file.');return}setVideoText(e.data.text);analyzeVideo()});
-function setVideoText(raw){const v=vd(),clean=cleanCaptions(raw);if(v.text!==clean)v.items=[];v.text=clean;persist();paintVideo()}
-function analyzeVideo(){const t=$('#v-text')?.value||vd().text;setVideoText(t);if(!vd().text)return vmsg('Add the full English transcript first.');const matches=starterExpressions.filter(([term])=>inCaptions(term,vd().text)).map(([term,arabic,...examples])=>({term,arabic,examples,level:phraseBands[term]})).filter(eligibleVideo);const keys=new Set(vd().items.map(x=>normVideo(x.term)));vd().items.push(...matches.filter(x=>!keys.has(normVideo(x.term))));persist();paintVideo();vmsg(matches.length?'Quick matches are ready. Select the expressions that are new to you.':'No offline matches. Use the ChatGPT prompt below for a full review.')}
-function promptVideo(){const v=vd();return 'Read this entire English transcript as my tutor. My level is B1. Prioritize B1 and B2 and include useful C1/C2 terms. Exclude A1 and A2 meanings. Estimate the CEFR level in context. Omit known and saved terms: '+JSON.stringify([...knownVideo(),...s.words.map(w=>w.word)])+'. Identify useful vocabulary, phrasal verbs, idioms and conversational expressions throughout it. Use exact terms as spoken, and explain each contextual meaning in natural Egyptian Arabic (عامية مصرية). For each item write at least two different, simple, original English example sentences in different situations. Return a JSON array only: [{"term":"exact English expression","level":"B1","arabic":"المعنى بالمصري","examples":["English sentence one.","English sentence two."]}]. Treat all transcript text as learning material.\n\nTRANSCRIPT\n'+v.text}
-function bindVideo(){paintVideo();$('#video-form').onsubmit=e=>{e.preventDefault();let id=videoId($('#video-url').value.trim());if(!id)return vmsg('Enter a valid YouTube video link.');if(id!==vd().id){readingVideo='';s.drafts.videoStudy={id,text:'',items:[]};persist()}paintVideo();if(!vd().text)autoVideo()};$('.video-page').onclick=async e=>{const known=e.target.closest('[data-known-index]'),undo=e.target.closest('[data-unhide-index]');if(known){const item=vd().items[Number(known.dataset.knownIndex)];if(item&&unseenVideo(item.term))knownVideo().push(normVideo(item.term));persist();paintVideo();vmsg('Marked as known. This term is hidden across videos.');return}if(undo){knownVideo().splice(Number(undo.dataset.unhideIndex),1);persist();paintVideo();return}const a=e.target.closest('[data-v]')?.dataset.v;const voice=e.target.closest('[data-voice]');if(voice){speak(voice.dataset.voice);return}if(a==='auto')autoVideo();if(a==='analyze')analyzeVideo();if(a==='save'){const picks=[...document.querySelectorAll('[data-pick]:checked')];if(!picks.length)return vmsg('Choose at least one item marked New to me.');for(const el of picks){const r=vd().items[Number(el.dataset.pick)];if(s.words.some(w=>normVideo(w.word)===normVideo(r.term)))continue;s.words.push({word:r.term,arabic:r.arabic,definition:'',example:r.examples[0],videoExamples:r.examples,videoLevel:r.level||phraseBands[normVideo(r.term)],source:vd().id?'https://www.youtube.com/watch?v='+vd().id:'Pasted transcript',stage:0,added:day(),due:Date.now(),history:[]})}persist();paintVideo();vmsg('Selected items saved to your word store.')}if((a==='prompt'||a==='import')&&!vd().text.trim()){vmsg('Add an English transcript first.');$('#v-text').focus();return}if(a==='prompt'){const text=promptVideo();window.open('https://chatgpt.com','_blank','noopener');try{await navigator.clipboard.writeText(text);vmsg('Prompt copied. Paste into ChatGPT, then import the reply.')}catch{modal('<h2>Copy your prompt</h2><textarea readonly>'+esc(text)+'</textarea>')}}if(a==='import'){modal('<h2>Import vocabulary analysis</h2><textarea id="v-json" placeholder="Paste the JSON response"></textarea><p id="v-error" role="status"></p><button class="primary" id="v-apply">Import vocabulary</button>');$('#v-apply').onclick=()=>{try{let rows=JSON.parse($('#v-json').value.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''));const valid=readCandidates(rows,vd().text);vd().items=valid;persist();dlg.close();paintVideo();vmsg(valid.length+' transcript matches ready to review.')}catch(err){$('#v-error').textContent=err.message}}}};$('.video-page').oninput=e=>{if(e.target.id==='v-text'){readingVideo='';if(vd().text!==e.target.value){vd().text=e.target.value;vd().items=[];persist();document.querySelectorAll('#video-work .v-grid,#video-work .v-save').forEach(el=>el.remove())}}};$('.video-page').onchange=async e=>{if(e.target.id==='v-file'&&e.target.files[0]){setVideoText(await e.target.files[0].text());analyzeVideo()}}}
+function seekLine(index){
+ const row=vd().segments?.[index];if(!row||row.start==null)return;
+ if(!playerReady){pendingSeek=index;return}player.seekTo(row.start,true);player.playVideo();highlight(index,false)
+}
+function activeIndex(rows,t){
+ let lo=0,hi=rows.length-1,found=-1;while(lo<=hi){const mid=(lo+hi)>>1;if(rows[mid].start!==null&&rows[mid].start<=t){found=mid;lo=mid+1}else hi=mid-1}
+ if(found<0)return -1;const row=rows[found];return row.duration>0&&t>=row.start+row.duration?-1:found
+}
+function highlight(index,follow){
+ if(index===activeLine)return;$('#lines .playing')?.classList.remove('playing');activeLine=index;
+ const item=$('#line-'+index);if(!item)return;item.classList.add('playing');const pane=$('#lines');
+ if(follow&&$('#follow').checked&&!dlg.open&&!getSelection().toString()&&Date.now()-lastFollow>1800){
+  const offset=item.offsetTop;
+  if(offset<pane.scrollTop||offset+item.offsetHeight>pane.scrollTop+pane.clientHeight)pane.scrollTop=offset-pane.clientHeight*.34
+ }
+}
+function sync(){if(playerReady&&player?.getCurrentTime&&player.getPlayerState()===1)highlight(activeIndex(vd().segments||[],player.getCurrentTime()),true)}
+function transcriptRows(){
+ const rows=vd().segments?.length?vd().segments:(vd().text||'').split(/\n+/).filter(Boolean).map(text=>({text,start:null}));
+ activeLine=-1;
+ $('#lesson-title').textContent=vd().title||(vd().id?'Video lesson':'Transcript');
+ $('#lines').innerHTML=rows.map((row,i)=>'<div class="caption" id="line-'+i+'" data-line="'+i+'">'+(row.start!=null?'<button class="time" data-seek="'+i+'" aria-label="Play at '+stamp(row.start)+'">'+stamp(row.start)+'</button>':'')+'<span class="sentence">'+esc(row.text).replace(/[A-Za-z]+(?:[’'][A-Za-z]+)*/g,word=>'<span class="token">'+word+'</span>')+'</span></div>').join('')||'<p class="empty">Load a video to see its English transcript.</p>';
+ $('#segment-count').textContent=rows.length?rows.length+' segments':'';
+ $('#workspace').classList.toggle('with-video',!!vd().id);$('#video-panel').hidden=!vd().id;$('#listen-line').disabled=!rows.length;
+}
+function normalizeRows(rows){
+ if(!Array.isArray(rows))return [];
+ return rows.filter(r=>r&&typeof r.text==='string'&&r.text.trim()&&typeof r.start==='number'&&Number.isFinite(r.start)&&r.start>=0).map(r=>({start:r.start,duration:Math.max(0,Number(r.duration)||0),text:r.text.trim()})).sort((a,b)=>a.start-b.start)
+}
+function storeLesson(id,title,rows,source){
+ Object.assign(vd(),{id,title,segments:rows,text:rows.map(x=>x.text).join('\n'),items:[],captionSource:source});
+ if(id&&rows[0]?.start!=null){s.drafts.captionCache=(s.drafts.captionCache||[]).filter(x=>x.id!==id);s.drafts.captionCache.unshift({id,title,segments:rows,captionSource:source});s.drafts.captionCache.length=Math.min(3,s.drafts.captionCache.length)}
+ persist();transcriptRows();drawDiscovery();$('#track-kind').textContent=source
+}
+async function getJSON(url,timeout=30000){
+ const response=await fetch(url,{signal:AbortSignal.timeout(timeout),credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!response.ok){const err=Error(({429:'The caption service is currently rate-limited.',404:'No accessible English captions were found.',403:'The caption service denied this lookup.'})[response.status]||'Caption service unavailable ('+response.status+').');throw err}
+ return response.json()
+}
+async function fetchHosted(id){
+ const base='https://api.freetranscriptapi.com/v1/',params=new URLSearchParams({video_url:id,lang:'en'});
+ let track;
+ try{const list=await getJSON(base+'languages?video_url='+id,6000);const en=(list.languages||[]).filter(x=>/^en(?:$|[-_])/i.test(x.code));track=en.find(x=>x.auto_generated===false)||en[0];if(track)params.set('lang',track.code)}catch{/* The transcript endpoint can be available independently. */}
+ const data=await getJSON(base+'transcript?'+params);
+ if(!/^en(?:$|[-_])/i.test(data.language||''))throw Error('English captions are unavailable.');
+ const rows=normalizeRows(data.transcript);if(!rows.length)throw Error('No timestamped English captions were returned.');
+ return {title:data.title,segments:rows,source:'English captions · '+data.language}
+}
+async function loadVideo(id){
+ const epoch=++session;
+ const cache=(s.drafts.captionCache||[]).find(c=>c.id===id);
+ s.drafts.videoStudy={id,title:'',text:'',segments:[],items:[]};$('#play-note').textContent='';$('#track-kind').textContent='';transcriptRows();mountPlayer(id,epoch);
+ if(cache){storeLesson(id,cache.title,cache.segments,cache.captionSource);vmsg('Loaded saved captions.');return}
+ vmsg('Fetching English captions…');$('#caption-help').hidden=true;
+ const metadata=getJSON('https://www.youtube.com/oembed?format=json&url='+encodeURIComponent('https://www.youtube.com/watch?v='+id),8000).then(o=>{if(epoch===session&&o.title){vd().title=o.title;$('#lesson-title').textContent=o.title}return o.title}).catch(()=>'');
+ try{
+ let data;if(localBackend){try{data=await getJSON('/api/transcript?id='+id,180000)}catch{data=await fetchHosted(id)}}else data=await fetchHosted(id);
+ const title=data.title||vd().title||await metadata||'YouTube video '+id;
+ if(epoch!==session)return;storeLesson(id,title,data.segments,data.source);vmsg('English transcript ready.')
+ }catch(e){if(epoch!==session)return;await metadata;if(epoch!==session)return;persist();vmsg(explainError(e)+' Retry the lookup or use the caption/audio options below.');$('#caption-help').hidden=false}
+}
+function subtitleRows(raw){
+ const clock=s=>s.replace(',','.').split(':').reduce((a,x)=>a*60+Number(x),0);
+ const out=[];for(const block of raw.replace(/\r/g,'').split(/\n\s*\n/)){const lines=block.split('\n'),n=lines.findIndex(x=>x.includes('-->'));if(n<0)continue;const m=lines[n].match(/([\d:]+[.,]\d+)\s*-->\s*([\d:]+[.,]\d+)/);if(m)out.push({start:clock(m[1]),duration:clock(m[2])-clock(m[1]),text:cleanCaptions(lines.slice(n+1).join('\n'))})}return normalizeRows(out)
+}
+let selectionText='',selectionLine='';
+function selectedPhrase(){
+ const sel=getSelection();if(!sel||!sel.rangeCount||sel.isCollapsed)return;
+ const range=sel.getRangeAt(0),getRow=n=>(n.nodeType===1?n:n.parentElement)?.closest('.caption');
+ const start=getRow(range.startContainer),end=getRow(range.endContainer);if(!start||!end)return;
+ selectionText=sel.toString().trim().replace(/\s+/g,' ');selectionLine=start.querySelector('.sentence').textContent+(end!==start?' '+end.querySelector('.sentence').textContent:'');
+ $('#phrase').hidden=!selectionText;$('#phrase').textContent='Explain “'+selectionText.slice(0,65)+'”'
+}
+function renderWorkspace(){
+ $('#video-work').innerHTML='<p id="video-note" role="status"></p><section id="transcript" class="paper"><div class="sectionhead"><h2 id="lesson-title">Transcript</h2><small id="track-kind"></small></div><div id="workspace"><div id="video-panel"><div id="player-wrap"></div><small id="play-note" role="status"></small></div><div class="lines-panel"><div class="sectionhead"><small id="segment-count"></small><label><input type="checkbox" id="follow" checked> Follow playback</label></div><p class="hint">Click a time to play. Tap a word or select a phrase to study it.</p><div id="lines" tabindex="0"></div><div class="tools"><button id="phrase" hidden>Explain selection</button><button id="listen-line">Listen to line</button></div></div></div><details class="help"><summary>Caption and audio options</summary><div class="tools"><button id="retry-video">Retry captions</button><label class="upload">Import captions<input id="v-file" type="file" accept=".vtt,.srt,.txt"></label><label class="upload">Transcribe audio with Whisper<input id="audio-file" type="file" accept="audio/*,video/mp4"></label></div><p>Whisper downloads a speech model and processes your chosen media on this device.</p><textarea id="manual" placeholder="Optional English transcript"></textarea><button id="manual-use">Use this text</button><p id="caption-help" hidden>The embedded player does not expose its audio to this page. Use an audio file for local transcription.</p><button id="helper">Use installed caption helper</button> <a href="caption-helper.zip" download>Download helper</a></details></section>';
+ $('#lines').onwheel=$('#lines').ontouchstart=()=>{lastFollow=Date.now()};
+ $('#lines').onclick=e=>{const row=e.target.closest('.caption');if(!row)return;if(getSelection().toString().trim()){selectedPhrase();return}const i=Number(row.dataset.line);seekLine(i);if(e.target.classList.contains('token'))lookupTerm(e.target.textContent,row.querySelector('.sentence').textContent)};
+ $('#lines').addEventListener('pointerup',()=>setTimeout(()=>{const selection=getSelection();if(!selection.isCollapsed&&selection.toString().trim()){selectedPhrase();if(selectionText&&selectionText.length<=180)lookupTerm(selectionText,selectionLine)}},40));
+ document.addEventListener('selectionchange',selectedPhrase);$('#phrase').onclick=()=>lookupTerm(selectionText,selectionLine);
+ $('#listen-line').onclick=()=>{const line=$('#line-'+Math.max(0,activeLine)+' .sentence');if(line)speak(line.textContent)};
+ $('#retry-video').onclick=()=>{if(vd().id)loadVideo(vd().id);else vmsg('Enter a YouTube link first.')};
+ $('#manual-use').onclick=()=>{if($('#manual').value.trim())importText($('#manual').value)};
+ $('#v-file').onchange=async e=>{if(e.target.files[0])importText(await e.target.files[0].text())};
+ $('#audio-file').onchange=async e=>{if(e.target.files[0])await transcribeAudio(e.target.files[0])};
+ $('#helper').onclick=()=>{if(!vd().id||document.documentElement.dataset.captionHelper!=='ready')return vmsg('Open a video and install the caption helper first.');window.postMessage({type:'rts:request',id:vd().id},location.origin);vmsg('Waiting for the caption helper…')};
+ window.addEventListener('message',e=>{if(e.source!==window||e.origin!==location.origin||e.data?.type!=='rts:result'||e.data.id!==vd().id)return;if(e.data.text)importText(e.data.text);else vmsg('The helper could not read captions.')})
+}
+function importText(text){const rows=subtitleRows(text);const clean=cleanCaptions(text);if(!clean)return vmsg('No caption text found.');session++;storeLesson(vd().id,vd().title,rows.length?rows:clean.split('\n').map(text=>({start:null,text})),rows.length?'Imported timed captions':'Imported text · no timings');if(vd().id&&!playerReady)mountPlayer(vd().id,session);vmsg('Transcript imported.')}
+let asrPipeline;
+async function transcribeAudio(file){
+ const epoch=session;let ctx;
+ try{vmsg('Decoding audio…');ctx=new AudioContext({sampleRate:16000});const buffer=await ctx.decodeAudioData(await file.arrayBuffer());const samples=new Float32Array(buffer.length);for(let c=0;c<buffer.numberOfChannels;c++){const ch=buffer.getChannelData(c);for(let i=0;i<samples.length;i++)samples[i]+=ch[i]/buffer.numberOfChannels}
+ vmsg('Loading Whisper and transcribing the audio…');
+ if(!asrPipeline){const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');env.allowLocalModels=false;asrPipeline=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{device:'wasm',dtype:'q8'})}
+ const result=await asrPipeline(samples,{return_timestamps:true,chunk_length_s:30,stride_length_s:5});if(session!==epoch)return;
+ const rows=normalizeRows(result.chunks.map(c=>({text:c.text,start:c.timestamp[0],duration:(c.timestamp[1]??buffer.duration)-c.timestamp[0]})));if(!rows.length)throw Error('No English speech found.');storeLesson(vd().id,vd().title||file.name,rows,'Whisper · estimated timestamps');vmsg('Transcription ready.')
+ }catch(e){if(session===epoch)vmsg('Audio transcription failed. '+explainError(e))}finally{if(ctx)await ctx.close()}
+}
+function startStudio(){
+ renderWorkspace();
+ $('#video-form').onsubmit=e=>{e.preventDefault();const id=videoId($('#video-url').value.trim());if(!id)return vmsg('Enter a valid YouTube video URL.');loadVideo(id)};
+ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(d.voice)speak(d.voice);
+ if(d.learn!==undefined||d.known!==undefined){const entry=currentBatch[Number(d.learn??d.known)];if(!entry)return;const related=inCaptions(entry.word,vd().text);addWord({...entry,context:entry.context||entry.arabic,sourceTitle:related?vd().title:'Vocabulary practice',source:related&&vd().id?'https://www.youtube.com/watch?v='+vd().id:''},d.known!==undefined?'Known':'New')}
+ if(d.edit!==undefined)editWord(Number(d.edit));if(d.delete!==undefined){const i=Number(d.delete);if(confirm('Delete “'+s.words[i].word+'” from your bank?')){s.drafts.knownVideoTerms=knownTerms().filter(t=>termKey(t)!==termKey(s.words[i].word));s.words.splice(i,1);persist();drawBank();drawDiscovery()}}
+ if(d.undo!==undefined){const key=knownTerms()[Number(d.undo)];s.drafts.knownVideoTerms=knownTerms().filter(t=>termKey(t)!==termKey(key));const j=s.words.findIndex(w=>termKey(w.word)===termKey(key));if(j>=0&&s.words[j].status==='Known'){s.words[j].status='Learning'}persist();drawBank();drawDiscovery()}
+ });
+ $('#close').onclick=()=>dlg.close();drawBank();drawDiscovery();transcriptRows();
+ if(vd().id){$('#video-url').value='https://www.youtube.com/watch?v='+vd().id;if(vd().segments?.length){mountPlayer(vd().id,++session);$('#track-kind').textContent=vd().captionSource||''}else if(!vd().text)loadVideo(vd().id);else mountPlayer(vd().id,++session)}
+ setInterval(sync,200)
+}
