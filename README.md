@@ -1,3 +1,3 @@
 # Read to Speak
 
-English learning map, vocabulary review and a writing studio. Open https://karimelgamal119-boop.github.io/ to study. Progress is stored on your device.
+A single-page YouTube vocabulary studio for B1–C2 English learners. Paste a transcript or import captions, review Egyptian Arabic explanations and listen to examples. Saved and known expressions stay in the browser.
