@@ -59,10 +59,26 @@ function voices(){return window.speechSynthesis?.getVoices().filter(v=>/^en[-_]/
 function voiceOptions(){const v=voices();$('#reader-voice').innerHTML='<option>Device default</option>'+v.map(x=>'<option value="'+esc(x.voiceURI)+'">'+esc(x.name+' · '+x.lang)+'</option>').join('')}
 voiceOptions();window.speechSynthesis?.addEventListener('voiceschanged',voiceOptions);
 let reading=[],readingIndex=0,readEpoch=0;
-function readAt(i,all){if(!window.speechSynthesis)throw Error('Speech playback is unavailable in this browser.');const epoch=++readEpoch;speechSynthesis.cancel();if(!reading[i])return;readingIndex=i;const u=new SpeechSynthesisUtterance(reading[i]);u.lang='en-US';u.voice=voices().find(v=>v.voiceURI===$('#reader-voice').value)||null;u.rate=Number($('#reader-speed').value);$('#reading').querySelectorAll('li').forEach((el,n)=>el.classList.toggle('now',n===i));u.onend=()=>{if(all&&epoch===readEpoch&&reading[i+1])readAt(i+1,true)};u.onerror=e=>{if(epoch===readEpoch)message('reader-note',e.error)};speechSynthesis.speak(u)}
+let fallbackContext, fallbackSource;
+async function basicVoice(text,rate,done,valid){
+ fallbackContext ||= new AudioContext();await fallbackContext.resume();
+ const {default:Sam}=await import('https://cdn.jsdelivr.net/npm/sam-js@0.3.1/dist/samjs.esm.min.js');
+ if(!valid())return;
+ const samples=new Sam().buf32(text);if(!samples?.length)throw Error('Unable to synthesize this sentence.');
+ const buffer=fallbackContext.createBuffer(1,samples.length,22050);buffer.copyToChannel(samples,0);const source=fallbackContext.createBufferSource();fallbackSource=source;source.buffer=buffer;source.playbackRate.value=rate;source.connect(fallbackContext.destination);source.onended=()=>{if(valid())done()};source.start()
+}
+function stopBasic(){if(fallbackSource){fallbackSource.onended=null;try{fallbackSource.stop()}catch{}fallbackSource=null}}
+function readAt(i,all){
+ const epoch=++readEpoch;stopBasic();window.speechSynthesis?.cancel();if(!reading[i])return;readingIndex=i;
+ const rate=Number($('#reader-speed').value),valid=()=>epoch===readEpoch,done=()=>{if(all&&valid()&&reading[i+1])readAt(i+1,true)};
+ $('#reading').querySelectorAll('li').forEach((el,n)=>el.classList.toggle('now',n===i));
+ const fallback=()=>{if(valid()){message('reader-note','Using basic English voice.');basicVoice(reading[i],rate,done,valid).catch(e=>message('reader-note',explainError(e)))}};
+ if(!window.speechSynthesis||!voices().length){fallback();return}
+ const u=new SpeechSynthesisUtterance(reading[i]);u.lang='en-US';u.voice=voices().find(v=>v.voiceURI===$('#reader-voice').value)||null;u.rate=rate;u.onend=done;u.onerror=fallback;speechSynthesis.speak(u)
+}
 function readerStart(){reading=sentenceList($('#reader-text').value);if(!reading.length)throw Error('Enter some English text.');$('#reading').innerHTML=reading.map((x,i)=>'<li><button data-read="'+i+'">'+esc(x)+'</button></li>').join('');readAt(0,true)}
 listen('reader-video',()=>$('#reader-text').value=vd().text);listen('reader-bank',()=>$('#reader-text').value=s.words.map(x=>bankEntry(x).example).filter(Boolean).join('\n'));
-listen('read-play',readerStart);listen('read-pause',()=>speechSynthesis.pause());listen('read-resume',()=>speechSynthesis.resume());listen('read-stop',()=>{readEpoch++;speechSynthesis.cancel()});listen('read-repeat-sentence',()=>readAt(readingIndex,false));$('#reading').onclick=e=>{if(e.target.dataset.read)readAt(+e.target.dataset.read,false)};
+listen('read-play',readerStart);listen('read-pause',()=>fallbackSource?fallbackContext.suspend():window.speechSynthesis?.pause());listen('read-resume',()=>fallbackSource?fallbackContext.resume():window.speechSynthesis?.resume());listen('read-stop',()=>{readEpoch++;stopBasic();window.speechSynthesis?.cancel()});listen('read-repeat-sentence',()=>readAt(readingIndex,false));$('#reading').onclick=e=>{if(e.target.dataset.read)readAt(+e.target.dataset.read,false)};
 const recorders={};
 let audioDatabase;
 function recordingDB(){return audioDatabase ||= new Promise((resolve,reject)=>{const req=indexedDB.open('rts-audio',1);req.onupgradeneeded=()=>req.result.createObjectStore('clips');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}

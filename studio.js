@@ -5,11 +5,12 @@ const day=()=>new Date().toLocaleDateString('en-CA');
 const dlg=$('#dlg');
 function modal(html){dlg.querySelector('section').innerHTML=html;if(!dlg.open)dlg.showModal()}
 $('#close').onclick=()=>dlg.close();
+let spokenEpoch=0;
 function speak(text){
- if(!window.speechSynthesis){vmsg('This browser does not support spoken playback.');return}
- speechSynthesis.cancel();
- const line=new SpeechSynthesisUtterance(text);
- line.lang='en-GB';speechSynthesis.speak(line)
+ const epoch=++spokenEpoch;window.speechSynthesis?.cancel();stopBasic();
+ const fallback=()=>{if(epoch===spokenEpoch)basicVoice(text,1,()=>{},()=>epoch===spokenEpoch).catch(e=>vmsg(explainError(e)))};
+ if(!window.speechSynthesis||!voices().length){fallback();return}
+ const line=new SpeechSynthesisUtterance(text);line.lang='en-GB';line.onerror=fallback;speechSynthesis.speak(line)
 }
 let s;
 try{s=JSON.parse(localStorage.getItem('rts-v1')||'{}')}catch{s={}}
