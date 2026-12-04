@@ -58,9 +58,9 @@ def gemini_enabled():return bool(os.getenv('GEMINI_API_KEY') and os.getenv('RTS_
 def router_enabled():
     model=os.getenv('OPENROUTER_MODEL','openrouter/free')
     return bool(os.getenv('OPENROUTER_API_KEY') and (model=='openrouter/free' or model.endswith(':free')))
-def google():
+def google(version=None):
     from google import genai
-    return genai.Client(api_key=os.environ['GEMINI_API_KEY'],http_options={'api_version':os.getenv('GEMINI_API_VERSION','v1beta')})
+    return genai.Client(api_key=os.environ['GEMINI_API_KEY'],http_options={'api_version':version or os.getenv('GEMINI_API_VERSION','v1beta')})
 @app.get('/ready')
 def ready():
     return {'service':'Read to Speak','ready':True}
@@ -126,10 +126,21 @@ def live(user=Depends(account)):
     if not model or not gemini_enabled():raise HTTPException(503,'Gemini Live is not configured on an unbilled project.')
     charge(user,'live')
     now=dt.datetime.now(dt.timezone.utc)
+    version=os.getenv('GEMINI_LIVE_API_VERSION','v1alpha')
     try:
-        token=google().auth_tokens.create(config={'uses':1,'expire_time':now+dt.timedelta(minutes=10),'new_session_expire_time':now+dt.timedelta(minutes=1),'live_connect_constraints':{'model':model,'config':{'response_modalities':['AUDIO']}}})
-        return JSONResponse({'token':token.name,'model':model,'version':os.getenv('GEMINI_API_VERSION','v1beta')},headers={'Cache-Control':'no-store'})
-    except Exception:raise HTTPException(503,'Live provider unavailable. Use turn-based practice or reconnect.')
+        token=google(version).auth_tokens.create(config={'uses':1,'expire_time':now+dt.timedelta(minutes=10),'new_session_expire_time':now+dt.timedelta(minutes=1),'live_connect_constraints':{'model':model,'config':{'response_modalities':['AUDIO']}}})
+        return JSONResponse({'token':token.name,'model':model,'version':version},headers={'Cache-Control':'no-store'})
+    except Exception as exc:
+        code=getattr(exc,'code',None)
+        messages={
+            400:'Google rejected the Live token request. Check the configured model, API key and Live API version.',
+            401:'Google rejected the Gemini API credentials.',
+            403:'Google denied Live access for this key or project.',
+            404:'The configured Live model or token endpoint is unavailable for this API version.',
+            429:'Google reported a Gemini Live quota or rate limit. Check the project quota before retrying.'
+        }
+        detail=messages.get(code,'Gemini Live token creation failed. Check the installed SDK and provider availability.')
+        raise HTTPException(429 if code==429 else 503,detail) from None
 
 @app.post('/pronunciation')
 async def pronunciation(request:Request,user=Depends(account)):
