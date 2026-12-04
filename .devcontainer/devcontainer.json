@@ -1,0 +1,11 @@
+{
+  "name": "Read to Speak backend",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "postCreateCommand": "python -m pip install -r requirements-service.txt",
+  "postStartCommand": "bash .devcontainer/start-backend.sh",
+  "waitFor": "postStartCommand",
+  "forwardPorts": [8790],
+  "portsAttributes": {
+    "8790": {"label": "Read to Speak API", "onAutoForward": "silent"}
+  }
+}
