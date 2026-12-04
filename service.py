@@ -1,0 +1,120 @@
+"""Authenticated companion API for the existing Read to Speak frontend."""
+import datetime as dt
+import hashlib
+import hmac
+import json
+import os
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+app = FastAPI(docs_url=None, redoc_url=None)
+origins = os.getenv("RTS_ORIGINS", "https://karimelgamal119-boop.github.io,http://127.0.0.1:8787").split(",")
+app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET","POST"], allow_headers=["Authorization","Content-Type"])
+def db():
+    path = Path(os.getenv("RTS_DB", str(Path.home()/".read-to-speak"/"studio.sqlite3")))
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    conn = sqlite3.connect(path,timeout=10)
+    conn.executescript("""CREATE TABLE IF NOT EXISTS backup(owner TEXT PRIMARY KEY,data TEXT);
+    CREATE TABLE IF NOT EXISTS usage(owner TEXT,day TEXT,kind TEXT,n INTEGER,PRIMARY KEY(owner,day,kind));
+    CREATE TABLE IF NOT EXISTS cache(owner TEXT,key TEXT,created REAL,value TEXT,PRIMARY KEY(owner,key));""")
+    return conn
+def account(authorization:str=Header(default="")):
+    if authorization.startswith("Bearer "):
+        key=hashlib.sha256(authorization[7:].encode()).hexdigest()
+        for user,digest in json.loads(os.getenv("RTS_ACCOUNTS","{}")).items():
+            if hmac.compare_digest(key,digest):return user
+    raise HTTPException(401,"Personal access token required.")
+async def payload(request,limit):
+    buf=bytearray()
+    async for chunk in request.stream():
+        if len(buf)+len(chunk)>limit:raise HTTPException(413,"Request too large.")
+        buf.extend(chunk)
+    try:
+        obj=json.loads(buf)
+        if not isinstance(obj,dict):raise ValueError()
+        return obj
+    except (ValueError,TypeError):raise HTTPException(400,"Invalid JSON object.")
+def charge(user,kind):
+    limit=int(os.getenv("RTS_DAILY_"+kind.upper(),"8" if kind=="live" else "40"))
+    day=dt.date.today().isoformat()
+    with db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        n=c.execute("SELECT n FROM usage WHERE owner=? AND day=? AND kind=?",(user,day,kind)).fetchone()
+        if n and n[0]>=limit or limit<=0:raise HTTPException(429,"Daily practice limit reached.")
+        c.execute("INSERT INTO usage VALUES(?,?,?,1) ON CONFLICT(owner,day,kind) DO UPDATE SET n=n+1",(user,day,kind))
+def gemini_enabled():return bool(os.getenv('GEMINI_API_KEY') and os.getenv('RTS_UNBILLED_GOOGLE_PROJECT')=='1')
+def router_enabled():
+    model=os.getenv('OPENROUTER_MODEL','openrouter/free')
+    return bool(os.getenv('OPENROUTER_API_KEY') and (model=='openrouter/free' or model.endswith(':free')))
+def google():
+    from google import genai
+    return genai.Client(api_key=os.environ['GEMINI_API_KEY'],http_options={'api_version':os.getenv('GEMINI_API_VERSION','v1beta')})
+@app.get('/health')
+def health(user=Depends(account)):
+    providers=[]
+    if gemini_enabled() and os.getenv('GEMINI_TEXT_MODEL'):providers.append('Gemini text')
+    if gemini_enabled() and os.getenv('GEMINI_LIVE_MODEL'):providers.append('Gemini Live')
+    if router_enabled():providers.append('OpenRouter free')
+    return {'service':'Read to Speak','providers':providers}
+@app.post('/backup')
+async def backup_put(request:Request,user=Depends(account)):
+    obj=(await payload(request,5_000_000)).get('state')
+    if not isinstance(obj,dict) or not isinstance(obj.get('drafts'),dict) or not isinstance(obj.get('words'),list):raise HTTPException(400,'Invalid workspace.')
+    with db() as c:c.execute('INSERT OR REPLACE INTO backup VALUES(?,?)',(user,json.dumps(obj)))
+    return {'saved':True}
+@app.get('/backup')
+def backup_get(user=Depends(account)):
+    with db() as c:row=c.execute('SELECT data FROM backup WHERE owner=?',(user,)).fetchone()
+    if not row:raise HTTPException(404,'No backup for this account.')
+    return {'state':json.loads(row[0])}
+def complete(messages,router_only):
+    if not router_only and gemini_enabled() and os.getenv('GEMINI_TEXT_MODEL'):
+        try:
+            result=google().models.generate_content(model=os.environ['GEMINI_TEXT_MODEL'],contents=messages[-1]['content'],config={'system_instruction':messages[0]['content'],'response_mime_type':'application/json'})
+            json.loads(result.text)
+            return {'provider':'Gemini','text':result.text}
+        except Exception: pass
+    if router_enabled():
+        body={'model':os.getenv('OPENROUTER_MODEL','openrouter/free'),'messages':messages,'max_tokens':1200,'response_format':{'type':'json_object'}}
+        req=urllib.request.Request('https://openrouter.ai/api/v1/chat/completions',data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+os.environ['OPENROUTER_API_KEY'],'Content-Type':'application/json'})
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req,timeout=45) as response:raw=json.load(response)
+                text=raw['choices'][0]['message']['content'];json.loads(text)
+                return {'provider':'OpenRouter · '+str(raw.get('model','free')),'text':text}
+            except urllib.error.HTTPError as exc:
+                if exc.code in (502,503) and attempt==0:time.sleep(1);continue
+                break
+            except (KeyError,ValueError,OSError,IndexError):break
+    raise HTTPException(503,'No available free tutor. Check service configuration or quota.')
+@app.post('/text')
+async def generate(request:Request,user=Depends(account)):
+    from starlette.concurrency import run_in_threadpool
+    p=await payload(request,62000);m=p.get('messages')
+    if not isinstance(m,list) or len(m)!=2 or any(not isinstance(x,dict) or x.get('role')!=r or not isinstance(x.get('content'),str) for x,r in zip(m,('system','user'))):raise HTTPException(400,'Invalid exercise.')
+    use_router=p.get('routerOnly') is True
+    key=hashlib.sha256(json.dumps([m,use_router]).encode()).hexdigest()
+    with db() as c:row=c.execute('SELECT value FROM cache WHERE owner=? AND key=? AND created>?',(user,key,time.time()-86400)).fetchone()
+    if row:return json.loads(row[0])
+    charge(user,'text');reply=await run_in_threadpool(complete,m,use_router)
+    with db() as c:
+        c.execute('DELETE FROM cache WHERE created<?',(time.time()-86400,))
+        c.execute('INSERT OR REPLACE INTO cache VALUES(?,?,?,?)',(user,key,time.time(),json.dumps(reply)))
+    return reply
+@app.post('/live')
+def live(user=Depends(account)):
+    model=os.getenv('GEMINI_LIVE_MODEL')
+    if not model or not gemini_enabled():raise HTTPException(503,'Gemini Live is not configured on an unbilled project.')
+    charge(user,'live')
+    now=dt.datetime.now(dt.timezone.utc)
+    try:
+        token=google().auth_tokens.create(config={'uses':1,'expire_time':now+dt.timedelta(minutes=10),'new_session_expire_time':now+dt.timedelta(minutes=1),'live_connect_constraints':{'model':model,'config':{'response_modalities':['AUDIO']}}})
+        return JSONResponse({'token':token.name,'model':model,'version':os.getenv('GEMINI_API_VERSION','v1beta')},headers={'Cache-Control':'no-store'})
+    except Exception:raise HTTPException(503,'Live provider unavailable. Use turn-based practice or reconnect.')

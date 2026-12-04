@@ -52,7 +52,7 @@ function transcriptRows(){
  const rows=vd().segments?.length?vd().segments:(vd().text||'').split(/\n+/).filter(Boolean).map(text=>({text,start:null}));
  activeLine=-1;
  $('#lesson-title').textContent=vd().title||(vd().id?'Video lesson':'Transcript');
- $('#lines').innerHTML=rows.map((row,i)=>'<div class="caption" id="line-'+i+'" data-line="'+i+'">'+(row.start!=null?'<button class="time" data-seek="'+i+'" aria-label="Play at '+stamp(row.start)+'">'+stamp(row.start)+'</button>':'')+'<span class="sentence">'+esc(row.text).replace(/[A-Za-z]+(?:[’'][A-Za-z]+)*/g,word=>'<span class="token">'+word+'</span>')+'</span></div>').join('')||'<p class="empty">Load a video to see its English transcript.</p>';
+ $('#lines').innerHTML=rows.map((row,i)=>'<div class="caption" id="line-'+i+'" data-line="'+i+'">'+(row.start!=null?'<button class="time" data-seek="'+i+'" aria-label="Play at '+stamp(row.start)+'">'+stamp(row.start)+'</button>':'')+'<span class="sentence">'+row.text.replace(/&gt;/g,'>').replace(/&lt;/g,'<').replace(/&amp;/g,'&').split(/([A-Za-z]+(?:[’'][A-Za-z]+)*)/g).map((part,j)=>j%2?'<span class="token">'+esc(part)+'</span>':esc(part)).join('')+'</span></div>').join('')||'<p class="empty">Load a video to see its English transcript.</p>';
  $('#segment-count').textContent=rows.length?rows.length+' segments':'';
  $('#workspace').classList.toggle('with-video',!!vd().id);$('#video-panel').hidden=!vd().id;$('#listen-line').disabled=!rows.length;
 }
@@ -133,9 +133,9 @@ function startStudio(){
  renderWorkspace();
  $('#video-form').onsubmit=e=>{e.preventDefault();const id=videoId($('#video-url').value.trim());if(!id)return vmsg('Enter a valid YouTube video URL.');loadVideo(id)};
  document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(d.voice)speak(d.voice);
- if(d.learn!==undefined||d.known!==undefined){const entry=currentBatch[Number(d.learn??d.known)];if(!entry)return;const related=inCaptions(entry.word,vd().text);addWord({...entry,context:entry.context||entry.arabic,sourceTitle:related?vd().title:'Vocabulary practice',source:related&&vd().id?'https://www.youtube.com/watch?v='+vd().id:''},d.known!==undefined?'Known':'New')}
+ if(d.learn!==undefined||d.known!==undefined){const entry=currentBatch[Number(d.learn??d.known)];if(!entry)return;const related=inCaptions(entry.word,vd().text);addWord({...entry,context:entry.context||entry.arabic,sourceTitle:related?vd().title:'Vocabulary practice',source:related&&vd().id?'https://www.youtube.com/watch?v='+vd().id:''},d.known!==undefined?'Known':'Learning')}
  if(d.edit!==undefined)editWord(Number(d.edit));if(d.delete!==undefined){const i=Number(d.delete);if(confirm('Delete “'+s.words[i].word+'” from your bank?')){s.drafts.knownVideoTerms=knownTerms().filter(t=>termKey(t)!==termKey(s.words[i].word));s.words.splice(i,1);persist();drawBank();drawDiscovery()}}
- if(d.undo!==undefined){const key=knownTerms()[Number(d.undo)];s.drafts.knownVideoTerms=knownTerms().filter(t=>termKey(t)!==termKey(key));const j=s.words.findIndex(w=>termKey(w.word)===termKey(key));if(j>=0&&s.words[j].status==='Known'){s.words[j].status='Learning'}persist();drawBank();drawDiscovery()}
+ if(d.undo!==undefined){const key=knownTerms()[Number(d.undo)];s.drafts.knownVideoTerms=knownTerms().filter(t=>termKey(t)!==termKey(key));const j=s.words.findIndex(w=>termKey(w.word)===termKey(key));if(j>=0&&s.words[j].status==='Known'){s.words[j].status='Learning';s.words[j].suggestAgain=true}persist();drawBank();drawDiscovery()}
  });
  $('#close').onclick=()=>dlg.close();drawBank();drawDiscovery();transcriptRows();
  if(vd().id){$('#video-url').value='https://www.youtube.com/watch?v='+vd().id;if(vd().segments?.length){mountPlayer(vd().id,++session);$('#track-kind').textContent=vd().captionSource||''}else if(!vd().text)loadVideo(vd().id);else mountPlayer(vd().id,++session)}

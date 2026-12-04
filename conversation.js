@@ -1,0 +1,39 @@
+'use strict';
+const modes=['Free conversation','English immersion','Daily life','Professional English','Debate','Grammar practice','Vocabulary practice'];
+$('#conversation-ui').innerHTML=choice('chat-mode','Practice mode',modes)+choice('chat-corrections','Corrections',['Important mistakes','After I finish','Every mistake'])+'<label><input type="checkbox" id="live-consent"> Stream my microphone to Google for this live call</label>'+controls([btn('chat-live','Start / reconnect Gemini Live'),btn('chat-end','End conversation')])+'<div id="chat-log" aria-live="polite"></div>'+field('chat-input','Your turn')+controls([btn('chat-send','Send turn'),btn('chat-dictate','Record a turn'),btn('chat-transcribe','Finish and transcribe turn')]);
+let chat=profile.chat ||= [],chatStarted=Date.now(),call=null,callEpoch=0,turnRecorder=null,turnBlob=null,turnDone;
+const chatNote=t=>message('chat-note',t);
+function drawChat(){$('#chat-log').innerHTML=chat.map(m=>'<p><b>'+esc(m.role)+'</b> '+esc(m.text)+'</p>').join('');$('#chat-log').scrollTop=$('#chat-log').scrollHeight}
+function appendChat(role,text){if(!text?.trim())return;chat.push({role,text:text.trim()});persist();drawChat()}
+function instruction(){return 'You are a friendly English tutor for an Egyptian learner. Encourage the learner to speak and ask short follow-up questions. Mode: '+$('#chat-mode').value+'. Correction preference: '+$('#chat-corrections').value+'. Show original and corrected wording with brief explanations when relevant. Learning profile: '+JSON.stringify(memory())+'. Prior turns: '+JSON.stringify(chat.slice(-18))}
+let preferRouter=false;
+async function sendChat(){const input=$('#chat-input'),text=input.value.trim();if(!text||text.length>4000)throw Error('Enter up to 4,000 characters.');if(call)throw Error('End the live call before sending a text turn.');const task={instruction:instruction(),learner:text,format:{reply:'short natural English tutor response',correction:'optional correction, or empty string'}};let out,provider='Device tutor';
+ if(preferRouter&&practiceAIConfigured()){const r=await privateAPI('/text',{routerOnly:true,messages:[{role:'system',content:'Provide valid JSON only.'},{role:'user',content:JSON.stringify(task)}]});out=JSON.parse(r.text);provider=r.provider}else{out=await modelJSON(task,chatNote);if(practiceAIConfigured())provider='Connected tutor'}
+ if(typeof out.reply!=='string'||!out.reply.trim())throw Error('Incomplete tutor response. Your turn is still in the editor.');appendChat('You',text);appendChat('Tutor',out.reply+(out.correction?' '+out.correction:''));if(input.value.trim()===text)input.value='';speak(out.reply);chatNote(provider+' · turn saved.')}
+listen('chat-send',sendChat);
+listen('chat-dictate',async()=>{if(call||turnRecorder?.state==='recording')throw Error('A microphone session is already active.');const stream=await navigator.mediaDevices.getUserMedia({audio:true});try{turnRecorder=new MediaRecorder(stream);const chunks=[];turnBlob=null;turnDone=new Promise(resolve=>{turnRecorder.ondataavailable=e=>chunks.push(e.data);turnRecorder.onstop=()=>{stream.getTracks().forEach(t=>t.stop());turnBlob=new Blob(chunks,{type:turnRecorder.mimeType});resolve()}});turnRecorder.start();const rec=turnRecorder;setTimeout(()=>{if(rec.state==='recording')rec.stop()},120000);chatNote('Recording a turn on this device…')}catch(e){stream.getTracks().forEach(t=>t.stop());throw e}});
+listen('chat-transcribe',async()=>{if(!turnDone)throw Error('Record a turn first.');if(turnRecorder.state==='recording')turnRecorder.stop();await turnDone;const data=await recognize(turnBlob,chatNote);$('#chat-input').value=data.text;chatNote('Review the recognized turn, then send it.')});
+function finishLive(){callEpoch++;const c=call;call=null;if(!c)return;clearTimeout(c.timer);c.stream?.getTracks().forEach(t=>t.stop());c.processor?.disconnect();c.socket?.close();for(const node of c.playing||[])try{node.stop()}catch{}for(const ctx of [c.input,c.output])if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{});appendChat('You',c.user);appendChat('Tutor',c.tutor)}
+async function startLive(){
+ if(!practiceAIConfigured())throw Error('Connect your private learning service under Connection. You can also use turn-based practice here.');
+ if(!$('#live-consent').checked)throw Error('Confirm microphone streaming before starting a live call.');
+ if(turnRecorder?.state==='recording')throw Error('Finish recording your turn first.');
+ finishLive();const epoch=++callEpoch,c={playing:new Set(),user:'',tutor:'',nextTime:0};call=c;
+ function incoming(data){
+ if(epoch!==callEpoch)return;const sc=data.serverContent;if(!sc)return;
+ if(sc.interrupted){for(const node of c.playing)try{node.stop()}catch{}c.nextTime=0}
+ if(sc.inputTranscription?.text)c.user+=sc.inputTranscription.text;
+ if(sc.outputTranscription?.text)c.tutor+=sc.outputTranscription.text;
+ for(const part of sc.modelTurn?.parts||[]){const audio=part.inlineData;if(!audio?.mimeType?.includes('audio/pcm'))continue;const bytes=Uint8Array.from(atob(audio.data),v=>v.charCodeAt(0));const pcm=new DataView(bytes.buffer),rate=Number(audio.mimeType.match(/rate=(\d+)/)?.[1]||24000);const buf=c.output.createBuffer(1,Math.floor(bytes.length/2),rate),samples=buf.getChannelData(0);for(let i=0;i<samples.length;i++)samples[i]=pcm.getInt16(i*2,true)/32768;const node=c.output.createBufferSource();node.buffer=buf;node.connect(c.output.destination);c.playing.add(node);node.onended=()=>c.playing.delete(node);const start=Math.max(c.output.currentTime,c.nextTime);node.start(start);c.nextTime=start+buf.duration}
+ if(sc.turnComplete){appendChat('You',c.user);appendChat('Tutor',c.tutor);c.user='';c.tutor=''}
+ }
+ function lost(){if(epoch!==callEpoch)return;finishLive();preferRouter=true;chatNote('Live call ended. Reconnect or continue with Record a turn. Your transcript is retained; connected fallback turns use OpenRouter free.')}
+ try{chatNote('Opening microphone and connecting…');c.input=new AudioContext({sampleRate:16000});c.output=new AudioContext();await Promise.all([c.input.resume(),c.output.resume()]);const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}});if(epoch!==callEpoch){stream.getTracks().forEach(t=>t.stop());return}c.stream=stream;const grant=await privateAPI('/live',{});const {GoogleGenAI}=await import('https://esm.sh/@google/genai@1.55.0');if(epoch!==callEpoch)return;
+ const client=new GoogleGenAI({apiKey:grant.token,httpOptions:{apiVersion:grant.version}});
+ const socket=await client.live.connect({model:grant.model,config:{responseModalities:['AUDIO'],inputAudioTranscription:{},outputAudioTranscription:{},systemInstruction:instruction()},callbacks:{onmessage:incoming,onerror:lost,onclose:lost}});
+ if(epoch!==callEpoch){socket.close();return}c.socket=socket;c.source=c.input.createMediaStreamSource(stream);c.processor=c.input.createScriptProcessor(4096,1,1);
+ c.processor.onaudioprocess=e=>{if(epoch!==callEpoch)return;const f=e.inputBuffer.getChannelData(0),bytes=new Uint8Array(f.length*2),view=new DataView(bytes.buffer);for(let i=0;i<f.length;i++)view.setInt16(i*2,Math.max(-32768,Math.min(32767,Math.round(f[i]*32768))),true);try{socket.sendRealtimeInput({audio:{data:btoa(String.fromCharCode(...bytes)),mimeType:'audio/pcm;rate='+c.input.sampleRate}})}catch{lost()}};
+ c.source.connect(c.processor);c.processor.connect(c.input.destination);c.timer=setTimeout(lost,600000);preferRouter=false;chatNote('Gemini Live connected. Speak naturally.')
+ }catch(err){if(epoch===callEpoch){finishLive();preferRouter=true}throw Error(explainError(err)+' You can continue with a recorded or typed turn.')}
+}
+listen('chat-live',startLive);listen('chat-end',()=>{finishLive();if(chat.length){saveSession('Conversation',{text:chat.map(x=>x.role+': '+x.text).join('\n'),mode:$('#chat-mode').value});chat.length=0;persist();drawChat()}chatStarted=Date.now();chatNote('Conversation ended.')});drawChat();
