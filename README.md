@@ -30,3 +30,9 @@ Run locally using **uvicorn service:app --host 127.0.0.1 --port 8790** alongside
 Optional pronunciation assessments require an Azure Speech F0 resource, AZURE_SPEECH_KEY, AZURE_SPEECH_REGION and RTS_AZURE_F0=1. The user consents per recording and the service validates 16 kHz mono WAV up to 30 seconds before forwarding it. Recordings are not retained on the server. RTS_DAILY_PRONUNCIATION caps daily requests per account.
 
 Speaking assessments retain the recording for replay from Learning Progress on the same browser. Deleting the session removes its saved clip. The current recorder draft can also be cleared separately. Account backup contains structured history and vocabulary, not audio.
+
+## Start on Render Free
+
+[Deploy the existing backend to Render Free](https://render.com/deploy?repo=https://github.com/karimelgamal119-boop/karimelgamal119-boop.github.io). The blueprint provisions one free Python web service. It can start before you add any provider credentials. After the build succeeds, open the service's /ready endpoint. In Read to Speak → Connection, use the assigned HTTPS service address and the auto-generated RTS_OWNER_TOKEN from Render's Environment tab. Keep this owner token private. Add provider credentials only in the backend environment.
+
+Free instances can sleep between visits. Their filesystem is temporary. The blueprint disables cloud backups and keeps the browser copy as the durable study history. Server caches and usage counters can reset when the instance restarts. Always use unbilled provider projects with this configuration. To enable cloud backup, first configure durable storage and only then remove RTS_EPHEMERAL_STORAGE.

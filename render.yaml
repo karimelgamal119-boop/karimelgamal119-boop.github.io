@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: read-to-speak-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements-service.txt
+    startCommand: uvicorn service:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /ready
+    envVars:
+      - key: RTS_OWNER_TOKEN
+        generateValue: true
+      - key: RTS_ORIGINS
+        value: https://karimelgamal119-boop.github.io
+      - key: RTS_EPHEMERAL_STORAGE
+        value: "1"

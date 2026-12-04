@@ -29,6 +29,9 @@ def db():
     return conn
 def account(authorization:str=Header(default="")):
     if authorization.startswith("Bearer "):
+        owner_token=os.getenv('RTS_OWNER_TOKEN')
+        if owner_token and hmac.compare_digest(authorization[7:].encode(),owner_token.encode()):
+            return "owner"
         key=hashlib.sha256(authorization[7:].encode()).hexdigest()
         for user,digest in json.loads(os.getenv("RTS_ACCOUNTS","{}")).items():
             if hmac.compare_digest(key,digest):return user
@@ -58,6 +61,10 @@ def router_enabled():
 def google():
     from google import genai
     return genai.Client(api_key=os.environ['GEMINI_API_KEY'],http_options={'api_version':os.getenv('GEMINI_API_VERSION','v1beta')})
+@app.get('/ready')
+def ready():
+    return {'service':'Read to Speak','ready':True}
+
 @app.get('/health')
 def health(user=Depends(account)):
     providers=[]
@@ -67,6 +74,8 @@ def health(user=Depends(account)):
     return {'service':'Read to Speak','providers':providers}
 @app.post('/backup')
 async def backup_put(request:Request,user=Depends(account)):
+    if os.getenv('RTS_EPHEMERAL_STORAGE')=='1':
+        raise HTTPException(503,'This host has temporary storage. Your browser keeps your practice history. Cloud backup requires durable storage.')
     obj=(await payload(request,5_000_000)).get('state')
     if not isinstance(obj,dict) or not isinstance(obj.get('drafts'),dict) or not isinstance(obj.get('words'),list):raise HTTPException(400,'Invalid workspace.')
     with db() as c:c.execute('INSERT OR REPLACE INTO backup VALUES(?,?)',(user,json.dumps(obj)))
